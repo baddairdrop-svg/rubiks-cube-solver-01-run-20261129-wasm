@@ -19,6 +19,33 @@ const ID = () => ({
 const FACE = 'URFDLB';
 const moveName = (m) => FACE[(m / 3) | 0] + ['', '2', "'"][m % 3];
 const invMove = (m) => ((m / 3) | 0) * 3 + (2 - (m % 3));
+// Cubie moves, for the pre-scramble stage and solution verification.
+const BASIC = [
+  { cp: [3, 0, 1, 2, 4, 5, 6, 7], co: [0, 0, 0, 0, 0, 0, 0, 0], ep: [3, 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { cp: [4, 1, 2, 0, 7, 5, 6, 3], co: [2, 0, 0, 1, 1, 0, 0, 2], ep: [8, 1, 2, 3, 11, 5, 6, 7, 4, 9, 10, 0], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { cp: [1, 5, 2, 3, 0, 4, 6, 7], co: [1, 2, 0, 0, 2, 1, 0, 0], ep: [0, 9, 2, 3, 4, 8, 6, 7, 1, 5, 10, 11], eo: [0, 1, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0] },
+  { cp: [0, 1, 2, 3, 5, 6, 7, 4], co: [0, 0, 0, 0, 0, 0, 0, 0], ep: [0, 1, 2, 3, 5, 6, 7, 4, 8, 9, 10, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { cp: [0, 2, 6, 3, 4, 1, 5, 7], co: [0, 1, 2, 0, 0, 2, 1, 0], ep: [0, 1, 10, 3, 4, 5, 9, 7, 8, 2, 6, 11], eo: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { cp: [0, 1, 3, 7, 4, 5, 2, 6], co: [0, 0, 1, 2, 0, 0, 2, 1], ep: [0, 1, 2, 11, 4, 5, 6, 10, 8, 9, 3, 7], eo: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 1] },
+];
+function compose(a, b) {
+  const cp = new Array(8), co = new Array(8), ep = new Array(12), eo = new Array(12);
+  for (let i = 0; i < 8; i++) { const f = b.cp[i]; cp[i] = a.cp[f]; co[i] = (a.co[f] + b.co[i]) % 3; }
+  for (let i = 0; i < 12; i++) { const f = b.ep[i]; ep[i] = a.ep[f]; eo[i] = (a.eo[f] + b.eo[i]) & 1; }
+  return { cp, co, ep, eo };
+}
+const MOVES = [];
+for (let f = 0; f < 6; f++) {
+  let m = ID();
+  for (let p = 0; p < 3; p++) { m = compose(m, BASIC[f]); MOVES.push(m); }
+}
+const applyMove = (c, m) => compose(c, m);
+function solvesCube(cube, moves) {
+  let v = cube;
+  for (const m of moves) v = applyMove(v, MOVES[m]);
+  return v.cp.every((x, i) => x === i) && v.co.every((x) => x === 0)
+    && v.ep.every((x, i) => x === i) && v.eo.every((x) => x === 0);
+}
 function inverseCube(c) {
   const r = ID();
   for (let i = 0; i < 8; i++) { r.cp[c.cp[i]] = i; r.co[c.cp[i]] = (3 - c.co[i]) % 3; }
@@ -149,12 +176,34 @@ function solveCube(facelets, nodeBudget) {
       }
     }
   }
-  const leftover = nodeBudget - used;
-  if (best && leftover > 5000000) {
-    const r = solveViewWasm(bestCube, leftover, 17);
+  let leftover = nodeBudget - used;
+  if (best && leftover > 20000000) {
+    const r = solveViewWasm(bestCube, Math.floor(leftover * 0.65), 17);
+    used += r.nodesUsed;
+    leftover = nodeBudget - used;
     if (r.moves) {
       const m = mapMovesBack(bestInv ? r.moves.slice().reverse().map(invMove) : r.moves, VIEWS[bestVi]);
       if (m.length < best.length) best = m;
+    }
+  }
+  // Stage 3: pre-scramble (the fewest-moves technique min2phase documents):
+  // prepend one move, solve the shifted cube two-phase, and keep the total
+  // when the shifted decomposition is shorter. Every candidate is verified
+  // against the original cube before it can replace the best solution.
+  if (best && best.length >= 19 && leftover > 10000000) {
+    const perPre = 3000000;
+    for (let p = 0; p < 18 && leftover > perPre; p++) {
+      const shifted = applyMove(cubes[0], MOVES[p]);
+      for (const inv of [false, true]) {
+        const cc = inv ? inverseCube(shifted) : shifted;
+        const r = solveViewWasm(cc, perPre, 14);
+        used += r.nodesUsed;
+        leftover = nodeBudget - used;
+        if (!r.moves) continue;
+        const rest = inv ? r.moves.slice().reverse().map(invMove) : r.moves;
+        const cand = [p, ...rest];
+        if (cand.length < best.length && solvesCube(cubes[0], cand)) best = cand;
+      }
     }
   }
   return best;
