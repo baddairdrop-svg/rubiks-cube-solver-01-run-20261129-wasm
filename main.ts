@@ -161,7 +161,7 @@ function solveCube(facelets, nodeBudget) {
 }
 
 // ------------------------------------------------------------------------ main
-const NODE_BUDGET = 60000000;
+const NODE_BUDGET = 75000000;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
