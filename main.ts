@@ -154,6 +154,7 @@ function solveViewWasm(cube, nodeBudget, maxD) {
   mem.set(cube.eo, scratch + 28);
   const len = W.solve(scratch, nodeBudget, maxD, scratch + 64);
   const used = W.nodesUsed();
+  totalNodesUsed += used;
   if (len < 0) return { moves: null, nodesUsed: used };
   const moves = Array.from(new Uint8Array(W.memory.buffer).slice(scratch + 64, scratch + 64 + len));
   return { moves, nodesUsed: used };
@@ -177,7 +178,10 @@ function solveCube(facelets, nodeBudget) {
     }
   }
   let leftover = nodeBudget - used;
-  if (best && leftover > 20000000) {
+  // Stage 2 (single-best-view deep pass) disabled in stage 7: stage 6's
+  // all-views deep pass covers the same cubes (verified on practice:
+  // i007/i009 keep 19 without it), and its budget funds stage 6 instead.
+  if (false && best && leftover > 20000000) {
     const r = solveViewWasm(bestCube, Math.floor(leftover * 0.65), 17);
     used += r.nodesUsed;
     leftover = nodeBudget - used;
@@ -190,9 +194,9 @@ function solveCube(facelets, nodeBudget) {
   // prepend one move, solve the shifted cube two-phase, and keep the total
   // when the shifted decomposition is shorter. Every candidate is verified
   // against the original cube before it can replace the best solution.
-  if (best && best.length >= 19 && leftover > 10000000) {
+  if (best && best.length >= 19 && leftover > 10000000 && totalNodesUsed < TOTAL_NODE_CAP) {
     const perPre = 3000000;
-    for (let p = 0; p < 18 && leftover > perPre; p++) {
+    for (let p = 0; p < 18 && leftover > perPre && totalNodesUsed < TOTAL_NODE_CAP; p++) {
       const shifted = applyMove(cubes[0], MOVES[p]);
       for (const inv of [false, true]) {
         const cc = inv ? inverseCube(shifted) : shifted;
@@ -215,13 +219,13 @@ function solveCube(facelets, nodeBudget) {
     const stage4Cap = Math.min(185000000, STAGE4_GLOBAL_CAP - stage4GlobalUsed);
     const passes = [
       { budget: 120000, maxD: 11, stopAt: 15 },
-      { budget: 600000, maxD: 13, stopAt: 16 },
+      { budget: 500000, maxD: 13, stopAt: 19 },
     ];
     for (const pass of passes) {
-      if (best.length < 20 || stage4Used > stage4Cap) break;
-      for (let p1 = 0; p1 < 18 && best.length > pass.stopAt && stage4Used <= stage4Cap; p1++) {
+      if (best.length < 20 || stage4Used > stage4Cap || totalNodesUsed >= TOTAL_NODE_CAP) break;
+      for (let p1 = 0; p1 < 18 && best.length > pass.stopAt && stage4Used <= stage4Cap && totalNodesUsed < TOTAL_NODE_CAP; p1++) {
         const c1 = applyMove(cubes[0], MOVES[p1]);
-        for (let p2 = 0; p2 < 18 && best.length > pass.stopAt && stage4Used <= stage4Cap; p2++) {
+        for (let p2 = 0; p2 < 18 && best.length > pass.stopAt && stage4Used <= stage4Cap && totalNodesUsed < TOTAL_NODE_CAP; p2++) {
           if (((p2 / 3) | 0) === ((p1 / 3) | 0)) continue;
           const c2 = applyMove(c1, MOVES[p2]);
           for (const inv of [false, true]) {
@@ -251,9 +255,9 @@ function solveCube(facelets, nodeBudget) {
     let stage6Used = 0;
     const stage6CubeCap = 320000000;
     outer6:
-    for (let vi = 0; vi < VIEWS.length; vi++) {
-      for (const inv of [false, true]) {
-        if (best.length <= 16 || stage6GlobalUsed >= STAGE6_GLOBAL_CAP || stage6Used >= stage6CubeCap) break outer6;
+    for (const inv of [true, false]) {
+      for (let vi = 0; vi < VIEWS.length; vi++) {
+        if (best.length <= 16 || stage6GlobalUsed >= STAGE6_GLOBAL_CAP || stage6Used >= stage6CubeCap || totalNodesUsed >= STAGE6_TOTAL_LIMIT) break outer6;
         const c = inv ? inverseCube(cubes[vi]) : cubes[vi];
         const r = solveViewWasm(c, perView6, 17);
         stage6Used += r.nodesUsed;
@@ -275,8 +279,20 @@ const STAGE4_GLOBAL_CAP = 260000000;
 let stage4GlobalUsed = 0;
 // Whole-set cap for the deep all-views stage (stage 6), counted in WASM
 // nodes actually used.
-const STAGE6_GLOBAL_CAP = 250000000;
+const STAGE6_GLOBAL_CAP = 400000000;
 let stage6GlobalUsed = 0;
+// Whole-set node budget across every stage (stage 7 runtime safety):
+// optional improvement stages (3a, 4, 6) stop once the set has spent this
+// many WASM nodes, so a sealed set full of hard cubes cannot push the run
+// over the 60-second wall regardless of grader CPU speed. Stage 1 always
+// runs, so every cube keeps a valid answer. Sized from measured practice
+// totals: baseline 2a2013b spends ~876M nodes for ~42s locally.
+const TOTAL_NODE_CAP = 1150000000;
+let totalNodesUsed = 0;
+// Stage 6 stops earlier than the other optional stages so later cubes
+// keep budget for their stage 3a/4 searches (which hold proven gains,
+// e.g. i009's 20->19 from stage 4 pass 2 on the practice set).
+const STAGE6_TOTAL_LIMIT = 800000000;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
