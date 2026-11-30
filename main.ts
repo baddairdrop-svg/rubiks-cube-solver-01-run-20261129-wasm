@@ -238,6 +238,32 @@ function solveCube(facelets, nodeBudget) {
       }
     }
   }
+  // Stage 6: deep all-views pass for cubes still at 18+ moves. Stage 2 only
+  // deepens the single best view; some cubes only reach their short
+  // two-phase decomposition in a different view at phase-1 depth 17 with a
+  // large collection budget (measured on the practice set: i003 18->16 in
+  // view 2 forward using 14M nodes, i006 19->16 in views 3/4 inverse).
+  // Views run in fixed order, stop early at 16 moves, and share a
+  // whole-set node cap so a sealed set full of hard cubes cannot push the
+  // run over the wall. Every candidate is verified before replacing best.
+  if (best && best.length >= 18) {
+    const perView6 = 70000000;
+    let stage6Used = 0;
+    const stage6CubeCap = 320000000;
+    outer6:
+    for (let vi = 0; vi < VIEWS.length; vi++) {
+      for (const inv of [false, true]) {
+        if (best.length <= 16 || stage6GlobalUsed >= STAGE6_GLOBAL_CAP || stage6Used >= stage6CubeCap) break outer6;
+        const c = inv ? inverseCube(cubes[vi]) : cubes[vi];
+        const r = solveViewWasm(c, perView6, 17);
+        stage6Used += r.nodesUsed;
+        stage6GlobalUsed += r.nodesUsed;
+        if (!r.moves) continue;
+        const m = mapMovesBack(inv ? r.moves.slice().reverse().map(invMove) : r.moves, VIEWS[vi]);
+        if (m.length < best.length && solvesCube(cubes[0], m)) best = m;
+      }
+    }
+  }
   return best;
 }
 
@@ -247,6 +273,10 @@ const NODE_BUDGET = 75000000;
 // many hard cubes cannot push the run over the 60-second wall.
 const STAGE4_GLOBAL_CAP = 260000000;
 let stage4GlobalUsed = 0;
+// Whole-set cap for the deep all-views stage (stage 6), counted in WASM
+// nodes actually used.
+const STAGE6_GLOBAL_CAP = 250000000;
+let stage6GlobalUsed = 0;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
