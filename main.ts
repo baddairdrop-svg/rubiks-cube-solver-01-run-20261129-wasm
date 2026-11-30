@@ -206,11 +206,47 @@ function solveCube(facelets, nodeBudget) {
       }
     }
   }
+  // Stage 4: two-move pre-scramble for cubes still at 20+ moves. Two passes:
+  // a cheap screen (small budget, shallow phase 1) catches shifted cubes that
+  // solve short, then a deeper pass for cubes the screen did not help. Own
+  // node cap; every candidate is verified before it can replace the best.
+  if (best && best.length >= 20) {
+    let stage4Used = 0;
+    const stage4Cap = Math.min(185000000, STAGE4_GLOBAL_CAP - stage4GlobalUsed);
+    const passes = [
+      { budget: 120000, maxD: 11, stopAt: 15 },
+      { budget: 600000, maxD: 13, stopAt: 16 },
+    ];
+    for (const pass of passes) {
+      if (best.length < 20 || stage4Used > stage4Cap) break;
+      for (let p1 = 0; p1 < 18 && best.length > pass.stopAt && stage4Used <= stage4Cap; p1++) {
+        const c1 = applyMove(cubes[0], MOVES[p1]);
+        for (let p2 = 0; p2 < 18 && best.length > pass.stopAt && stage4Used <= stage4Cap; p2++) {
+          if (((p2 / 3) | 0) === ((p1 / 3) | 0)) continue;
+          const c2 = applyMove(c1, MOVES[p2]);
+          for (const inv of [false, true]) {
+            const cc = inv ? inverseCube(c2) : c2;
+            const r = solveViewWasm(cc, pass.budget, pass.maxD);
+            stage4Used += r.nodesUsed;
+            stage4GlobalUsed += r.nodesUsed;
+            if (!r.moves) continue;
+            const rest = inv ? r.moves.slice().reverse().map(invMove) : r.moves;
+            const cand = [p1, p2, ...rest];
+            if (cand.length < best.length && solvesCube(cubes[0], cand)) best = cand;
+          }
+        }
+      }
+    }
+  }
   return best;
 }
 
 // ------------------------------------------------------------------------ main
 const NODE_BUDGET = 75000000;
+// Whole-set cap for the two-move pre-scramble stage, so a sealed set with
+// many hard cubes cannot push the run over the 60-second wall.
+const STAGE4_GLOBAL_CAP = 260000000;
+let stage4GlobalUsed = 0;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
