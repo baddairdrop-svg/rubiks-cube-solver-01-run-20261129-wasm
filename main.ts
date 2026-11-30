@@ -166,17 +166,24 @@ function solveCube(facelets, nodeBudget) {
   const perView = Math.floor(nodeBudget / (VIEWS.length * 2));
   let best = null, used = 0, bestCube = null, bestVi = 0, bestInv = false;
   const cubes = VIEWS.map((v) => fromFacelets(transformFacelets(facelets, v)));
+  // Per-view stage-1 lengths, used to order stage 6 (views that already
+  // solve shorter at shallow depth get the deep budget first).
+  const viewLen = [];
   for (let vi = 0; vi < VIEWS.length; vi++) {
     for (const inv of [false, true]) {
       const c = inv ? inverseCube(cubes[vi]) : cubes[vi];
       const r = solveViewWasm(c, perView, 14);
       used += r.nodesUsed;
+      let len = 99;
       if (r.moves) {
         const m = mapMovesBack(inv ? r.moves.slice().reverse().map(invMove) : r.moves, VIEWS[vi]);
+        len = m.length;
         if (!best || m.length < best.length) { best = m; bestCube = c; bestVi = vi; bestInv = inv; }
       }
+      viewLen.push({ vi, inv, len });
     }
   }
+  viewLen.sort((a, b) => a.len - b.len || a.vi - b.vi || (a.inv === b.inv ? 0 : a.inv ? 1 : -1));
   let leftover = nodeBudget - used;
   // Stage 2 (single-best-view deep pass) disabled in stage 7: stage 6's
   // all-views deep pass covers the same cubes (verified on practice:
@@ -255,8 +262,8 @@ function solveCube(facelets, nodeBudget) {
     let stage6Used = 0;
     const stage6CubeCap = 320000000;
     outer6:
-    for (const inv of [true, false]) {
-      for (let vi = 0; vi < VIEWS.length; vi++) {
+    for (const { vi, inv } of viewLen) {
+      {
         if (best.length <= 16 || stage6GlobalUsed >= STAGE6_GLOBAL_CAP || stage6Used >= stage6CubeCap || totalNodesUsed >= STAGE6_TOTAL_LIMIT) break outer6;
         const c = inv ? inverseCube(cubes[vi]) : cubes[vi];
         const r = solveViewWasm(c, perView6, 17);
@@ -265,6 +272,42 @@ function solveCube(facelets, nodeBudget) {
         if (!r.moves) continue;
         const m = mapMovesBack(inv ? r.moves.slice().reverse().map(invMove) : r.moves, VIEWS[vi]);
         if (m.length < best.length && solvesCube(cubes[0], m)) best = m;
+      }
+    }
+  }
+  // Stage 5: selective three-move pre-scramble screen for cubes still at
+  // exactly 19 moves after every other stage. A shallow screen (small
+  // budget, phase-1 depth 9) over all no-same-face triples catches shifted
+  // cubes whose two-phase decomposition drops to 15 (19 total -> 18).
+  // Measured on practice: i008 19->18 with the winner at screen call 2640;
+  // i007/i009 gain nothing. The screen is call-bound (JS->WASM overhead),
+  // so it is capped by call count as well as nodes, and respects the
+  // whole-set node budget. Every candidate is verified before acceptance.
+  if (best && best.length === 19 && totalNodesUsed < TOTAL_NODE_CAP && stage5CallsUsed < STAGE5_CALL_CAP) {
+    let calls5 = 0, nodes5 = 0;
+    const callCap5 = 3000, nodeCap5 = 40000000;
+    outer5:
+    for (let p1 = 0; p1 < 18; p1++) {
+      const c1 = applyMove(cubes[0], MOVES[p1]);
+      for (let p2 = 0; p2 < 18; p2++) {
+        if (((p2 / 3) | 0) === ((p1 / 3) | 0)) continue;
+        const c2 = applyMove(c1, MOVES[p2]);
+        for (let p3 = 0; p3 < 18; p3++) {
+          if (((p3 / 3) | 0) === ((p2 / 3) | 0)) continue;
+          const c3 = applyMove(c2, MOVES[p3]);
+          for (const inv of [false, true]) {
+            if (calls5 >= callCap5 || nodes5 >= nodeCap5 || totalNodesUsed >= TOTAL_NODE_CAP || stage5CallsUsed >= STAGE5_CALL_CAP) break outer5;
+            const cc = inv ? inverseCube(c3) : c3;
+            const r = solveViewWasm(cc, 15000, 9);
+            calls5++;
+            stage5CallsUsed++;
+            nodes5 += r.nodesUsed;
+            if (!r.moves) continue;
+            const rest = inv ? r.moves.slice().reverse().map(invMove) : r.moves;
+            const cand = [p1, p2, p3, ...rest];
+            if (cand.length < best.length && solvesCube(cubes[0], cand)) { best = cand; break outer5; }
+          }
+        }
       }
     }
   }
@@ -293,6 +336,10 @@ let totalNodesUsed = 0;
 // keep budget for their stage 3a/4 searches (which hold proven gains,
 // e.g. i009's 20->19 from stage 4 pass 2 on the practice set).
 const STAGE6_TOTAL_LIMIT = 800000000;
+// Whole-set cap on stage-5 screen calls (the screen is call-bound, so
+// nodes alone do not bound its wall time).
+const STAGE5_CALL_CAP = 7000;
+let stage5CallsUsed = 0;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
