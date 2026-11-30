@@ -315,7 +315,7 @@ function solveCube(facelets, nodeBudget) {
 }
 
 // ------------------------------------------------------------------------ main
-const NODE_BUDGET = 75000000;
+const NODE_BUDGET = 60000000;
 // Whole-set cap for the two-move pre-scramble stage, so a sealed set with
 // many hard cubes cannot push the run over the 60-second wall.
 const STAGE4_GLOBAL_CAP = 260000000;
@@ -330,12 +330,12 @@ let stage6GlobalUsed = 0;
 // over the 60-second wall regardless of grader CPU speed. Stage 1 always
 // runs, so every cube keeps a valid answer. Sized from measured practice
 // totals: baseline 2a2013b spends ~876M nodes for ~42s locally.
-const TOTAL_NODE_CAP = 1150000000;
+const TOTAL_NODE_CAP = 1050000000;
 let totalNodesUsed = 0;
 // Stage 6 stops earlier than the other optional stages so later cubes
 // keep budget for their stage 3a/4 searches (which hold proven gains,
 // e.g. i009's 20->19 from stage 4 pass 2 on the practice set).
-const STAGE6_TOTAL_LIMIT = 800000000;
+const STAGE6_TOTAL_LIMIT = 650000000;
 // Whole-set cap on stage-5 screen calls (the screen is call-bound, so
 // nodes alone do not bound its wall time).
 const STAGE5_CALL_CAP = 7000;
