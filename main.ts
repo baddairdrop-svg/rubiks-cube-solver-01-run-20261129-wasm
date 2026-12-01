@@ -132,6 +132,36 @@ const VIEWS = [
   makeView(([x, y, z]) => [x, -y, -z]), // 180 around R/L axis: U/D flipped
   makeView(([x, y, z]) => [-x, -y, z]), // 180 around F/B axis: U/D flipped
 ];
+// Stage 16: all 24 whole-cube rotations, originals first. The 19 extra
+// rotations are only used by the tail stage for cubes stuck at 20+ moves
+// (measured: fresh-set 20-move cubes improve to 16-19 in extra rotations
+// at deep budget, e.g. 20->17 and 20->16 on the seed-20261201 set).
+function allRotations() {
+  const mats = [];
+  for (const a of [0, 1, 2]) for (const b of [0, 1, 2]) for (const c of [0, 1, 2]) {
+    if (a === b || b === c || a === c) continue;
+    for (const sa of [1, -1]) for (const sb of [1, -1]) for (const sc of [1, -1]) {
+      const perm = [a, b, c]; let inv = 0;
+      for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) if (perm[i] > perm[j]) inv++;
+      if (sa * sb * sc * (inv % 2 ? -1 : 1) !== 1) continue;
+      mats.push((v) => [sa * v[a], sb * v[b], sc * v[c]]);
+    }
+  }
+  return mats;
+}
+const rotKey = (rot) => [rot([1, 0, 0]), rot([0, 1, 0]), rot([0, 0, 1])].flat().join(',');
+const ORIG_ROTS = [
+  (v) => v.slice(),
+  ([x, y, z]) => [x, z, -y],
+  ([x, y, z]) => [-y, x, z],
+  ([x, y, z]) => [x, -y, -z],
+  ([x, y, z]) => [-x, -y, z],
+];
+const ALLVIEWS = (() => {
+  const seen = new Set(ORIG_ROTS.map(rotKey));
+  const extra = allRotations().filter((r) => !seen.has(rotKey(r)));
+  return [...VIEWS, ...extra.map(makeView)];
+})();
 function transformFacelets(s, view) {
   const out = new Array(54);
   for (let i = 0; i < 54; i++) out[view.perm[i]] = view.rename[s[i]];
@@ -268,6 +298,29 @@ function solveCube(facelets, nodeBudget) {
       }
     }
   }
+  // Stage 16 tail: cubes still at 20+ moves after stage 6 get the 19 extra
+  // rotations at deep budget. Only ~3% of fresh cubes reach this stage, so
+  // the extra spend is bounded; measured wins on fresh 20-move cubes were
+  // 20->17 and 20->16 in extra rotations. Per-cube cap and the whole-set
+  // TOTAL_NODE_CAP keep the run inside the wall.
+  if (best && best.length >= 20) {
+    const perViewT = 70000000;
+    let tailUsed = 0;
+    const tailCubeCap = 350000000;
+    outerT:
+    for (const inv of [true, false]) {
+      for (let vi = VIEWS.length; vi < ALLVIEWS.length; vi++) {
+        if (best.length <= 18 || tailUsed >= tailCubeCap || totalNodesUsed >= TOTAL_NODE_CAP) break outerT;
+        const vc = fromFacelets(transformFacelets(facelets, ALLVIEWS[vi]));
+        const c = inv ? inverseCube(vc) : vc;
+        const r = solveViewWasm(c, perViewT, 17);
+        tailUsed += r.nodesUsed;
+        if (!r.moves) continue;
+        const m = mapMovesBack(inv ? r.moves.slice().reverse().map(invMove) : r.moves, ALLVIEWS[vi]);
+        if (m.length < best.length && solvesCube(cubes[0], m)) best = m;
+      }
+    }
+  }
   return best;
 }
 
@@ -287,12 +340,12 @@ let stage6GlobalUsed = 0;
 // over the 60-second wall regardless of grader CPU speed. Stage 1 always
 // runs, so every cube keeps a valid answer. Sized from measured practice
 // totals: baseline 2a2013b spends ~876M nodes for ~42s locally.
-const TOTAL_NODE_CAP = 1150000000;
+const TOTAL_NODE_CAP = 1300000000;
 let totalNodesUsed = 0;
 // Stage 6 stops earlier than the other optional stages so later cubes
 // keep budget for their stage 3a/4 searches (which hold proven gains,
 // e.g. i009's 20->19 from stage 4 pass 2 on the practice set).
-const STAGE6_TOTAL_LIMIT = 800000000;
+const STAGE6_TOTAL_LIMIT = 950000000;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
