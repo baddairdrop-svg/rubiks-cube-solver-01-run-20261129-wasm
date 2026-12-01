@@ -125,13 +125,35 @@ function makeView(rot) {
   }
   return { perm, rename, invRename };
 }
-const VIEWS = [
-  makeView((v) => v.slice()),
-  makeView(([x, y, z]) => [x, z, -y]), // around R/L axis: U/D axis becomes F/B
-  makeView(([x, y, z]) => [-y, x, z]), // around F/B axis: U/D axis becomes R/L
-  makeView(([x, y, z]) => [x, -y, -z]), // 180 around R/L axis: U/D flipped
-  makeView(([x, y, z]) => [-x, -y, z]), // 180 around F/B axis: U/D flipped
+const ORIG_ROTS = [
+  (v) => v.slice(),
+  ([x, y, z]) => [x, z, -y], // around R/L axis: U/D axis becomes F/B
+  ([x, y, z]) => [-y, x, z], // around F/B axis: U/D axis becomes R/L
+  ([x, y, z]) => [x, -y, -z], // 180 around R/L axis: U/D flipped
+  ([x, y, z]) => [-x, -y, z], // 180 around F/B axis: U/D flipped
 ];
+// Stage 13: all 24 whole-cube rotations (original 5 first), generated as
+// signed permutation matrices with determinant +1.
+function allRotations() {
+  const mats = [];
+  for (const a of [0, 1, 2]) for (const b of [0, 1, 2]) for (const c of [0, 1, 2]) {
+    if (a === b || b === c || a === c) continue;
+    for (const sa of [1, -1]) for (const sb of [1, -1]) for (const sc of [1, -1]) {
+      const perm = [a, b, c]; let inv = 0;
+      for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) if (perm[i] > perm[j]) inv++;
+      if (sa * sb * sc * (inv % 2 ? -1 : 1) !== 1) continue;
+      mats.push((v) => [sa * v[a], sb * v[b], sc * v[c]]);
+    }
+  }
+  return mats;
+}
+const rotKey = (r) => [r([1, 0, 0]).join(','), r([0, 1, 0]).join(','), r([0, 0, 1]).join(',')].join('|');
+const VIEWS = (() => {
+  const seen = new Set(ORIG_ROTS.map(rotKey));
+  const rots = [...ORIG_ROTS];
+  for (const r of allRotations()) if (!seen.has(rotKey(r))) { seen.add(rotKey(r)); rots.push(r); }
+  return rots.map(makeView);
+})();
 function transformFacelets(s, view) {
   const out = new Array(54);
   for (let i = 0; i < 54; i++) out[view.perm[i]] = view.rename[s[i]];
@@ -163,10 +185,10 @@ function solveCube(facelets, nodeBudget) {
   // Stage 1: every view with a phase-1 collection to depth 14 (the tree is
   // finite there, so views finish on their own). Stage 2: whatever budget
   // remains goes to a deeper collection (to 17) in the best view.
-  const perView = Math.floor(nodeBudget / (VIEWS.length * 2));
+  const perView = Math.floor(nodeBudget / 10);
   let best = null, used = 0, bestCube = null, bestVi = 0, bestInv = false;
   const cubes = VIEWS.map((v) => fromFacelets(transformFacelets(facelets, v)));
-  for (let vi = 0; vi < VIEWS.length; vi++) {
+  for (let vi = 0; vi < 5; vi++) {
     for (const inv of [false, true]) {
       const c = inv ? inverseCube(cubes[vi]) : cubes[vi];
       const r = solveViewWasm(c, perView, 14);
@@ -253,19 +275,21 @@ function solveCube(facelets, nodeBudget) {
   if (best && best.length >= 18) {
     const perView6 = 70000000;
     let stage6Used = 0;
-    const stage6CubeCap = 320000000;
-    outer6:
-    for (const inv of [true, false]) {
-      for (let vi = 0; vi < VIEWS.length; vi++) {
-        if (best.length <= 16 || stage6GlobalUsed >= STAGE6_GLOBAL_CAP || stage6Used >= stage6CubeCap || totalNodesUsed >= STAGE6_TOTAL_LIMIT) break outer6;
-        const c = inv ? inverseCube(cubes[vi]) : cubes[vi];
-        const r = solveViewWasm(c, perView6, 17);
-        stage6Used += r.nodesUsed;
-        stage6GlobalUsed += r.nodesUsed;
-        if (!r.moves) continue;
-        const m = mapMovesBack(inv ? r.moves.slice().reverse().map(invMove) : r.moves, VIEWS[vi]);
-        if (m.length < best.length && solvesCube(cubes[0], m)) best = m;
-      }
+    const stage6CubeCap = 450000000;
+    // Stage 13: deep pass over all 48 views — the original ten first
+    // (inverse-first, stage 7's proven order), then the 38 new rotations.
+    const order6 = [];
+    for (const inv of [true, false]) for (let vi = 0; vi < 5; vi++) order6.push({ vi, inv });
+    for (const inv of [true, false]) for (let vi = 5; vi < VIEWS.length; vi++) order6.push({ vi, inv });
+    for (const { vi, inv } of order6) {
+      if (best.length <= 16 || stage6GlobalUsed >= STAGE6_GLOBAL_CAP || stage6Used >= stage6CubeCap || totalNodesUsed >= STAGE6_TOTAL_LIMIT) break;
+      const c = inv ? inverseCube(cubes[vi]) : cubes[vi];
+      const r = solveViewWasm(c, perView6, 17);
+      stage6Used += r.nodesUsed;
+      stage6GlobalUsed += r.nodesUsed;
+      if (!r.moves) continue;
+      const m = mapMovesBack(inv ? r.moves.slice().reverse().map(invMove) : r.moves, VIEWS[vi]);
+      if (m.length < best.length && solvesCube(cubes[0], m)) best = m;
     }
   }
   return best;
@@ -279,7 +303,7 @@ const STAGE4_GLOBAL_CAP = 260000000;
 let stage4GlobalUsed = 0;
 // Whole-set cap for the deep all-views stage (stage 6), counted in WASM
 // nodes actually used.
-const STAGE6_GLOBAL_CAP = 400000000;
+const STAGE6_GLOBAL_CAP = 550000000;
 let stage6GlobalUsed = 0;
 // Whole-set node budget across every stage (stage 7 runtime safety):
 // optional improvement stages (3a, 4, 6) stop once the set has spent this
@@ -287,12 +311,12 @@ let stage6GlobalUsed = 0;
 // over the 60-second wall regardless of grader CPU speed. Stage 1 always
 // runs, so every cube keeps a valid answer. Sized from measured practice
 // totals: baseline 2a2013b spends ~876M nodes for ~42s locally.
-const TOTAL_NODE_CAP = 1150000000;
+const TOTAL_NODE_CAP = 1250000000;
 let totalNodesUsed = 0;
 // Stage 6 stops earlier than the other optional stages so later cubes
 // keep budget for their stage 3a/4 searches (which hold proven gains,
 // e.g. i009's 20->19 from stage 4 pass 2 on the practice set).
-const STAGE6_TOTAL_LIMIT = 800000000;
+const STAGE6_TOTAL_LIMIT = 900000000;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
