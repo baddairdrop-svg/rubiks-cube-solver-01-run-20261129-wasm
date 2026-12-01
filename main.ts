@@ -154,10 +154,11 @@ function solveViewWasm(cube, nodeBudget, maxD) {
   mem.set(cube.eo, scratch + 28);
   const len = W.solve(scratch, nodeBudget, maxD, scratch + 64);
   const used = W.nodesUsed();
+  const minScore = W.lastMinScore();
   totalNodesUsed += used;
-  if (len < 0) return { moves: null, nodesUsed: used };
+  if (len < 0) return { moves: null, nodesUsed: used, minScore };
   const moves = Array.from(new Uint8Array(W.memory.buffer).slice(scratch + 64, scratch + 64 + len));
-  return { moves, nodesUsed: used };
+  return { moves, nodesUsed: used, minScore };
 }
 function solveCube(facelets, nodeBudget) {
   // Stage 1: every view with a phase-1 collection to depth 14 (the tree is

@@ -324,6 +324,11 @@ int solve(const uint8_t* in, int nodeBudget, int maxD, uint8_t* out) {
 }
 __attribute__((export_name("nodesUsed")))
 int nodesUsed(void) { return (int)nodes; }
+// Stage 14: minimum G1 score (depth + phase-2 lower bound) seen by the last
+// solve() collection; -1 when no G1 state was collected. Used by the
+// wrapper to rank views by G1-native potential.
+__attribute__((export_name("lastMinScore")))
+int lastMinScore(void) { return g1Count > 0 ? g1States[0].score : -1; }
 static uint8_t scratch[256];
 __attribute__((export_name("scratchPtr")))
 uint8_t* scratchPtr(void) { return scratch; }
