@@ -268,6 +268,35 @@ function solveCube(facelets, nodeBudget) {
       }
     }
   }
+  // Stage 5 (Stage 14 Exp A): selective three-move pre-scramble screen for
+  // cubes still at exactly 19 moves. Shifted cubes that solve very shallow
+  // are caught by a tiny-budget screen; strict per-cube and whole-set call
+  // caps keep the cost bounded. Candidates verified before replacing best.
+  if (best && best.length === 19 && totalNodesUsed < TOTAL_NODE_CAP && stage5CallsUsed < STAGE5_CALL_CAP) {
+    let calls = 0, nodes5 = 0;
+    outer5:
+    for (let p1 = 0; p1 < 18; p1++) {
+      const c1 = applyMove(cubes[0], MOVES[p1]);
+      for (let p2 = 0; p2 < 18; p2++) {
+        if (((p2 / 3) | 0) === ((p1 / 3) | 0)) continue;
+        const c2 = applyMove(c1, MOVES[p2]);
+        for (let p3 = 0; p3 < 18; p3++) {
+          if (((p3 / 3) | 0) === ((p2 / 3) | 0)) continue;
+          const c3 = applyMove(c2, MOVES[p3]);
+          for (const inv of [false, true]) {
+            if (calls >= 3000 || nodes5 >= 30000000 || stage5CallsUsed >= STAGE5_CALL_CAP || totalNodesUsed >= TOTAL_NODE_CAP) break outer5;
+            const cc = inv ? inverseCube(c3) : c3;
+            const r = solveViewWasm(cc, 15000, 9);
+            calls++; stage5CallsUsed++; nodes5 += r.nodesUsed;
+            if (!r.moves) continue;
+            const rest = inv ? r.moves.slice().reverse().map(invMove) : r.moves;
+            const cand = [p1, p2, p3, ...rest];
+            if (cand.length < best.length && solvesCube(cubes[0], cand)) { best = cand; break outer5; }
+          }
+        }
+      }
+    }
+  }
   return best;
 }
 
@@ -281,13 +310,17 @@ let stage4GlobalUsed = 0;
 // nodes actually used.
 const STAGE6_GLOBAL_CAP = 400000000;
 let stage6GlobalUsed = 0;
+// Whole-set call cap for the selective three-move pre-scramble screen
+// (stage 5), so its JS call overhead stays bounded on a hard sealed set.
+const STAGE5_CALL_CAP = 7000;
+let stage5CallsUsed = 0;
 // Whole-set node budget across every stage (stage 7 runtime safety):
 // optional improvement stages (3a, 4, 6) stop once the set has spent this
 // many WASM nodes, so a sealed set full of hard cubes cannot push the run
 // over the 60-second wall regardless of grader CPU speed. Stage 1 always
 // runs, so every cube keeps a valid answer. Sized from measured practice
 // totals: baseline 2a2013b spends ~876M nodes for ~42s locally.
-const TOTAL_NODE_CAP = 1150000000;
+const TOTAL_NODE_CAP = 1220000000;
 let totalNodesUsed = 0;
 // Stage 6 stops earlier than the other optional stages so later cubes
 // keep budget for their stage 3a/4 searches (which hold proven gains,
