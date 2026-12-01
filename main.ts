@@ -287,12 +287,12 @@ let stage6GlobalUsed = 0;
 // over the 60-second wall regardless of grader CPU speed. Stage 1 always
 // runs, so every cube keeps a valid answer. Sized from measured practice
 // totals: baseline 2a2013b spends ~876M nodes for ~42s locally.
-const TOTAL_NODE_CAP = 1150000000;
+const TOTAL_NODE_CAP = 1300000000;
 let totalNodesUsed = 0;
 // Stage 6 stops earlier than the other optional stages so later cubes
 // keep budget for their stage 3a/4 searches (which hold proven gains,
 // e.g. i009's 20->19 from stage 4 pass 2 on the practice set).
-const STAGE6_TOTAL_LIMIT = 800000000;
+const STAGE6_TOTAL_LIMIT = 950000000;
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 for (const id of readdirSync(I).sort()) {
